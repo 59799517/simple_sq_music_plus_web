@@ -32,7 +32,13 @@ const configInfoStore = defineStore('configInfo', {
 
         },
         setOption(option) {
-            this.option = option
+            const options = Array.isArray(option) ? [...option] : []
+            // 后端插件选项目前没有注册 apple（搜索接口本身已支持），前端补上，
+            // 后续后端下发 apple 时不重复追加。
+            if (!options.some(item => item && item.value === 'apple')) {
+                options.push({ label: 'Apple Music', value: 'apple', desc: '需要服务端已配置 Apple 登录态' })
+            }
+            this.option = options
         },
         setVersion(version) {
             this.version = version

@@ -2,9 +2,8 @@ import request from "./request.js";
 import qs from "qs";
 import configInfoStore from "../stores/config.js";
 
-//  const baseUrl = 'http://127.0.0.1:8099'
+ // const baseUrl = 'http://127.0.0.1:8099'
 const baseUrl = ''
-
 // Tidal DASH 代理 URL
 const tidalProxyUrl = '/api/proxy/tidal/direct?url='
 
@@ -779,4 +778,82 @@ export function queryAllUploadFileTree() {
  */
 export function getTidalProxyUrl() {
     return tidalProxyUrl;
+}
+
+/**
+ * Apple Music 播放地址：服务端解密后的明文 m4a（带 token 才能取）
+ * <p>Apple 的 HLS 清单是 SAMPLE-AES(cbcs) + FairPlay，浏览器侧解不开，
+ * 所以统一走服务端解密直链；固定用最低 AAC 档 aac-he(64kbps)，浏览器兼容性好、缓冲最快。</p>
+ * @param adamId 歌曲 id
+ * @param quality 音质，默认 aac-he
+ * @returns {string} 完整请求地址
+ */
+export function getApplePlayUrl(adamId, quality = 'aac-he') {
+    return baseUrl + plugUrl + "/apple/stream/decrypted?adamId="
+        + encodeURIComponent(adamId) + "&quality=" + encodeURIComponent(quality);
+}
+
+/**
+ * 带登录态拉取音频文件（Apple 解密直链需要 sqmusic 请求头，audio 标签做不到）
+ * @param url 音频地址
+ * @returns {*} axios 响应，response.data 为 Blob
+ */
+export function fetchAudioBlob(url) {
+    return request({
+        url: url,
+        method: "get",
+        responseType: "blob"
+    });
+}
+
+/**
+ * Apple 插件登录态
+ */
+export function getAppleLoginStatus() {
+    return request({
+        url: baseUrl + plugUrl + "/apple/getLoginStatus",
+        method: "get"
+    });
+}
+
+/**
+ * Apple wrapper 运行状态（登录态、容器脚本状态、接口探活、数据卷目录）
+ */
+export function getAppleWrapperStatus() {
+    return request({
+        url: baseUrl + plugUrl + "/apple/status",
+        method: "get"
+    });
+}
+
+/**
+ * Apple token 信息（临时 dev token 与长期 music token）
+ */
+export function getAppleToken() {
+    return request({
+        url: baseUrl + plugUrl + "/apple/getToken",
+        method: "get"
+    });
+}
+
+/**
+ * Apple 插件登录（账号密码可空，取服务端已保存配置）
+ */
+export function appleLogin(data) {
+    return request({
+        url: baseUrl + plugUrl + "/apple/login",
+        method: "post",
+        data: data || {}
+    });
+}
+
+/**
+ * 提交 Apple 2FA 验证码
+ */
+export function appleVerifyCode(code) {
+    return request({
+        url: baseUrl + plugUrl + "/apple/verifyCode",
+        method: "post",
+        data: { "code": code }
+    });
 }

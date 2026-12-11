@@ -939,8 +939,8 @@ const computedTableColumns = computed(() => {
   }
 });
 
-//下拉选项默认值
-let select_options = ref(stconfigInfoStore.getOption)
+//下拉选项：用计算属性跟随仓库更新，登录/设置页刷新音源后这里也能立刻看到（含 Apple Music）
+const select_options = computed(() => stconfigInfoStore.getOption || [])
 // 音源下拉选项渲染：悬停时用 Tooltip 展示后端 getOption 下发的 desc（音源来源/接口说明），desc 为空则不显示提示
 const renderSourceOption = ({ node, option }) => {
   const desc = option && option.desc ? option.desc : ''

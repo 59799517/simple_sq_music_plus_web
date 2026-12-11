@@ -1,12 +1,22 @@
 import { defineStore } from "pinia"
 import {inject,watch } from 'vue'
-import {getLyric, getMusicUrl} from "../utils/api.js";
+import {getLyric, getMusicUrl, getApplePlayUrl, fetchAudioBlob} from "../utils/api.js";
 
 
 import configInfoStore from "./config.js";
 
 
 let playerData = inject("playerData");
+
+// Apple 解密流是带 token 取的，audio 标签没法带请求头，只能先取成 Blob 再给本地地址。
+// 用模块变量存，避免被 pinia 持久化到 localStorage（blob: 地址刷新后就失效）。
+let appleObjectUrl = null;
+const revokeAppleObjectUrl = () => {
+    if (appleObjectUrl) {
+        URL.revokeObjectURL(appleObjectUrl);
+        appleObjectUrl = null;
+    }
+};
 
 export const usePlayListStore = defineStore("playList", {
     persist: {
@@ -77,6 +87,14 @@ export const usePlayListStore = defineStore("playList", {
             this.playIndex = this.playList.length-1
         },
         async pushPlayListAndPlay(data) {
+            // Apple 不走通用 getMusicUrl：后端返回的是加密 HLS，浏览器解不开。
+            // 这里直接入队，由 fetchMusicUrl 走服务端解密直链，避免多一次无用的清单解析。
+            if (data.plugName === "apple") {
+                this.pushPlayList(data)
+                this.playIndex = this.playList.length-1
+                this.setPlayIndex(this.playIndex)
+                return true
+            }
             // 先尝试获取播放链接，如果失败则不加入播放队列
             try {
                 const response = await getMusicUrl(data, data.brTypes[0]);
@@ -96,6 +114,7 @@ export const usePlayListStore = defineStore("playList", {
             }
         },
         clearPlayList() {
+            revokeAppleObjectUrl()
             this.playList = []
             this.playIndex = 0
         },
@@ -170,6 +189,11 @@ export const usePlayListStore = defineStore("playList", {
 
         // 获取歌曲播放链接
         async fetchMusicUrl(songData) {
+            // Apple 不走通用 getMusicUrl：后端返回的是加密 HLS，浏览器侧解不开
+            if (songData.plugName === "apple") {
+                await this.fetchAppleMusicUrl(songData);
+                return;
+            }
             try {
                 // 使用歌曲数据和插件名称调用getMusicUrl
                 // 修复参数传递，确保传入正确的参数
@@ -177,7 +201,7 @@ export const usePlayListStore = defineStore("playList", {
                 if (response.data.code === 200) {
                     this.musicUrl = response.data.data.url;
                     console.log('✅ 获取到 musicUrl:', this.musicUrl ? '有值' : '空值');
-                    
+
                     // 保存 otherData（如 DASH 流的 urlType）
                     if (response.data.data.otherData) {
                         console.log('✅ 获取到 otherData:', response.data.data.otherData);
@@ -192,20 +216,7 @@ export const usePlayListStore = defineStore("playList", {
                         console.warn('⚠️ API 返回中没有 otherData');
                     }
                     console.log("获取播放链接成功:", this.musicUrl);
-                    // 找出当前歌曲的索引
-                    getLyric(songData.id, songData.plugName).then(getLyricdata => {
-                        if (getLyricdata.data.code === 200){
-                            console.log("歌词获取成功");
-                            console.log(getLyricdata.data.msg)
-                            const index = this.playList.findIndex(item => item.id === songData.id);
-                            if (index !== -1) {
-                                this.playList[index].lyric = getLyricdata.data.msg;
-                            }
-                            if (this.id ===songData.id){
-                                this.lyric = getLyricdata.data.msg;
-                            }
-                        }
-                    });
+                    this.fetchLyric(songData);
                     // 设置自动播放标志，但不立即初始化音频
                     this.shouldAutoPlay = true;
                 } else {
@@ -216,6 +227,71 @@ export const usePlayListStore = defineStore("playList", {
                 console.error("获取播放链接时发生错误:", error);
                 window.$message.error("获取播放链接时发生错误");
             }
+        },
+        // Apple 播放：解密直链要带 sqmusic 请求头，audio 标签做不到，先取成 Blob 再转成本地地址
+        async fetchAppleMusicUrl(songData) {
+            if (!songData.id) {
+                window.$message.error("Apple 歌曲 id 为空，无法播放");
+                return;
+            }
+            // 固定最低 AAC 档 aac-he(64kbps)：浏览器通吃，体积最小，缓冲最快
+            const playUrl = getApplePlayUrl(songData.id, "aac-he");
+            try {
+                window.$message.info("Apple Music 正在缓冲，请稍候…");
+                const response = await fetchAudioBlob(playUrl);
+                let blob = response.data;
+                // 后端失败时响应体是 JSON 错误说明，不是音频
+                if (blob && blob.type && blob.type.includes("application/json")) {
+                    const text = await blob.text();
+                    let msg = text;
+                    try {
+                        msg = JSON.parse(text).msg || text;
+                    } catch (e) {
+                        // JSON 解析不了就原样展示
+                    }
+                    throw new Error(msg);
+                }
+                if (!blob || blob.size === 0) {
+                    throw new Error("音频文件为空");
+                }
+                revokeAppleObjectUrl();
+                appleObjectUrl = URL.createObjectURL(blob);
+                this.musicUrl = appleObjectUrl;
+                this.otherData = {
+                    ...(this.otherData || {}),
+                    urlType: "APPLE_PROGRESSIVE",
+                    applePlayUrl: playUrl
+                };
+                const index = this.playList.findIndex(item => item.id === songData.id);
+                if (index !== -1) {
+                    this.playList[index].otherData = this.otherData;
+                }
+                this.fetchLyric(songData);
+                this.shouldAutoPlay = true;
+            } catch (error) {
+                console.error("Apple Music 缓冲失败:", error);
+                // 请求层的拦截器已经弹过网络/鉴权错误，这里只补业务错误
+                if (!error.response) {
+                    window.$message.error("Apple Music 播放失败：" + (error.message || "未知错误"));
+                }
+                this.shouldAutoPlay = false;
+            }
+        },
+        // 歌词：普通链路与 Apple 链路共用
+        fetchLyric(songData) {
+            getLyric(songData.id, songData.plugName).then(getLyricdata => {
+                if (getLyricdata.data.code === 200){
+                    console.log("歌词获取成功");
+                    console.log(getLyricdata.data.msg)
+                    const index = this.playList.findIndex(item => item.id === songData.id);
+                    if (index !== -1) {
+                        this.playList[index].lyric = getLyricdata.data.msg;
+                    }
+                    if (this.id ===songData.id){
+                        this.lyric = getLyricdata.data.msg;
+                    }
+                }
+            });
         },
         // 播放（现在由Home.vue控制）
         play() {

@@ -12,6 +12,11 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version)
   },
+  // 预声明 motion-v：它由组件解析器按需引入，不预先优化会在运行时触发二次依赖优化，
+  // 进而清理 deps 临时目录；在某些环境下该清理会被删除保护拦截，导致 dev server 退出。
+  optimizeDeps: {
+    include: ['motion-v']
+  },
   plugins: [
     vue({
     }),

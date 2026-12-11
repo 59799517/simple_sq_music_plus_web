@@ -99,8 +99,12 @@ onMounted(() => {
         // console.log("当前播放歌曲："+JSON.stringify(currentSong))
         nowPlay.value = { ...currentSong };
 
-        // 如果有音乐URL，则设置到audio元素
-        if (stplayListStore.musicUrl && audioElement.value) {
+        // Apple 的 blob: 地址刷新后就失效了，别塞给 audio 元素（等用户重新点播放）
+        if (stplayListStore.musicUrl && stplayListStore.musicUrl.startsWith('blob:')) {
+          console.warn('Apple 临时播放地址已失效，请重新点击播放')
+          stplayListStore.musicUrl = ''
+          stplayListStore.shouldAutoPlay = false
+        } else if (stplayListStore.musicUrl && audioElement.value) {
           audioElement.value.src = stplayListStore.musicUrl;
         }
       }
